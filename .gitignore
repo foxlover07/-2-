@@ -54,3 +54,9 @@ DB/experimental/
 BE/logs/
 BE/eval/results/*.json
 BE/eval/results/*.jsonl
+
+# Syntitan 사례 패키지 원본 (배포 조건 미확인 → 로컬 보관). 판정 기준 rubric.jsonl 과 README 만 커밋
+BE/eval/syntitan/*.csv
+BE/eval/syntitan/*.zip
+BE/eval/syntitan/*.md
+!BE/eval/syntitan/README.md
