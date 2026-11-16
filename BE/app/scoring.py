@@ -120,9 +120,11 @@ def monthly_fixed_cost(p: Property, cfg: ScoringConfig = CONFIG) -> float | None
     return _round_half_up(p.monthly_rent_manwon + p.maintenance_manwon, cfg.money_decimals)
 
 
-def budget_exclusion_reason(monthly_cost: float, budget_manwon: float, cfg: ScoringConfig = CONFIG) -> str | None:
-    """유지비 > 유지비 상한 + 여유(10만 원) → 제외 사유. 통과하면 None."""
-    if monthly_cost > budget_manwon + cfg.monthly_budget_slack_manwon:
+def budget_exclusion_reason(monthly_cost: float, budget_manwon: float, cfg: ScoringConfig = CONFIG,
+                            strict: bool = False) -> str | None:
+    """유지비 > 유지비 상한 + 여유(10만 원) → 제외 사유. strict 면 여유 없이 상한을 넘으면 제외. 통과하면 None."""
+    slack = 0.0 if strict else cfg.monthly_budget_slack_manwon
+    if monthly_cost > budget_manwon + slack:
         over = _round_half_up(monthly_cost - budget_manwon, cfg.money_decimals)
         return f"유지비가 상한보다 월 {_fmt(over)}만 원 많아서 제외"
     return None
@@ -321,6 +323,7 @@ class RecommendRequest(BaseModel):
     priorities: tuple[Factor, Factor] = Field(description="1순위, 2순위 (travel / cost / area). 3순위는 자동")
     budget_manwon: Annotated[float, Field(gt=0, description="유지비(월세 + 관리비) 상한, 만원")]
     deposit_budget_manwon: Annotated[float | None, Field(ge=0, description="보증금 상한 (만원). 없으면 보증금 필터 생략")] = None
+    strict_budget: Annotated[bool, Field(description="True 면 상한 + 10만 원 여유 없이 상한을 넘는 매물을 모두 뺀다")] = False
     desired_commute_min: Annotated[float, Field(gt=0, description="희망 통학 시간 (편도, 도보 기준, 분)")]
     desired_area_m2: Annotated[float, Field(gt=0, description="희망 면적 (㎡)")]
     larger_area: LargerArea = Field(default="neutral", description="희망보다 넓은 면적: like 좋음 / neutral 상관없음 / dislike 싫음")
@@ -684,7 +687,7 @@ def recommend(
         seen.add(pid)
 
         cost = monthly_fixed_cost(p, cfg)
-        if cost is not None and (reason := budget_exclusion_reason(cost, req.budget_manwon, cfg)):
+        if cost is not None and (reason := budget_exclusion_reason(cost, req.budget_manwon, cfg, req.strict_budget)):
             excluded.append(Excluded(property_id=pid, reason=reason, stage="budget"))
             continue
         if reason := deposit_exclusion_reason(p.deposit_manwon, req.deposit_budget_manwon, cfg):

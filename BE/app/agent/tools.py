@@ -38,10 +38,12 @@ UNIVERSITY_ALIASES = {
     "서울과학기술대학교": ["서울과기대", "과기대", "서울과학기술대", "서울과기", "과기"],
 }
 LARGER_LABELS = {"like": "좋음", "neutral": "상관없음", "dislike": "싫음"}
+STRICT_LABELS = {False: "상한 + 10만 원까지 '예산 초과'로 표시", True: "상한을 넘으면 제외"}
 FIELD_LABELS = {
     "university": "학교", "department": "학과", "department_buildings": "학과 건물", "priorities": "1·2순위",
     "budget_manwon": "유지비 상한", "deposit_budget_manwon": "보증금 상한", "desired_commute_min": "희망 통학 시간",
     "desired_area_m2": "희망 면적", "larger_area": "넓은 면적", "timetable": "시간표", "exclusions": "제외 조건",
+    "strict_budget": "예산 여유",
 }
 REQUIRED = ("university", "department_buildings", "priorities", "budget_manwon", "desired_commute_min", "desired_area_m2")
 # 상태를 바꾸지 않는 '연락' 칸 (되묻기 대상): 필수 칸 + 시간표 강의동
@@ -54,6 +56,7 @@ ASK_TEXT = {
     "desired_area_m2": "희망 면적(예: 20㎡ 또는 6평)",
     "timetable.building": "수업하는 강의동",
     "timetable.time": "수업 요일과 시작·종료 시각(예: 월 09:00~10:15)",
+    "timetable.conflict": "시간이 겹치는 수업 중 맞는 수업",
 }
 
 
@@ -156,8 +159,10 @@ def apply_changes(profile: AgentProfile, ch: ProfileChanges) -> tuple[AgentProfi
             notes.append("1순위를 먼저 알려 주세요.")
 
     if ch.budget_manwon is not None:
-        if ch.budget_manwon > 0:
-            p.budget_manwon = ch.budget_manwon
+        # 지금 상한과 늘리고 줄일 양을 한 번에 말하면("지금 70인데 10만 올려") 둘 다 반영한다
+        new_budget = ch.budget_manwon + (ch.budget_delta_manwon or 0)
+        if new_budget > 0:
+            p.budget_manwon = round(new_budget, 2)
         else:
             notes.append("유지비 상한은 0보다 커야 해요.")
     elif ch.budget_delta_manwon is not None:
@@ -181,10 +186,11 @@ def apply_changes(profile: AgentProfile, ch: ProfileChanges) -> tuple[AgentProfi
         notes.append("통학 시간은 걸어서 걸리는 시간으로 계산해요. 도보 몇 분까지 괜찮으세요?")
         asks.append("desired_commute_min")
     elif ch.desired_commute_min is not None:
-        if ch.desired_commute_min > 0:
-            p.desired_commute_min = ch.desired_commute_min
+        new_commute = ch.desired_commute_min + (ch.commute_delta_min or 0)
+        if new_commute > 0:
+            p.desired_commute_min = round(new_commute, 2)
         else:
-            notes.append("희망 통학 시간은 0분보다 길어야 해요.")
+            notes.append("바꾼 희망 통학 시간이 0분 이하라 반영하지 않았어요.")
     elif ch.commute_delta_min is not None:
         if p.desired_commute_min is None:
             notes.append("지금 희망 통학 시간이 없어 늘리고 줄일 수 없어요.")
@@ -207,6 +213,9 @@ def apply_changes(profile: AgentProfile, ch: ProfileChanges) -> tuple[AgentProfi
 
     if ch.larger_area is not None:
         p.larger_area = ch.larger_area
+
+    if ch.strict_budget is not None:
+        p.strict_budget = ch.strict_budget
 
     if ch.timetable_add:  # R-308: 네 칸이 모두 있을 때만 넣는다
         slots: list[ClassSlot] = []
@@ -236,9 +245,36 @@ def apply_changes(profile: AgentProfile, ch: ProfileChanges) -> tuple[AgentProfi
         if missing:
             asks += sorted(missing)
         else:
-            p.timetable = [*p.timetable, *(x for x in slots if x not in p.timetable)]
+            new = [x for x in slots if x not in p.timetable]
+            clash = overlapping(p.timetable, new)
+            if clash:  # 같은 요일에 시간이 겹치면 넣지 않고 묻는다 (R-308)
+                a, b = clash
+                notes.append(f"{_slot(a)}{josa(_slot(a), '과', '와')} {_slot(b)} 시간이 겹쳐요. 어느 수업이 맞는지 알려 주세요.")
+                asks.append("timetable.conflict")
+            else:
+                p.timetable = [*p.timetable, *new]
 
     return p, notes, list(dict.fromkeys(asks))
+
+
+def _minutes(hhmm: str) -> int:
+    h, m = hhmm.split(":")
+    return int(h) * 60 + int(m)
+
+
+def _slot(s: ClassSlot) -> str:
+    return f"{s.day} {s.start}~{s.end} {s.building}"
+
+
+def overlapping(existing: Sequence[ClassSlot], new: Sequence[ClassSlot]) -> tuple[ClassSlot, ClassSlot] | None:
+    """새 수업이 기존 수업이나 다른 새 수업과 같은 요일에 시간이 겹치면 그 두 칸."""
+    pool = list(existing)
+    for s in new:
+        for o in pool:
+            if o.day == s.day and _minutes(s.start) < _minutes(o.end) and _minutes(o.start) < _minutes(s.end):
+                return o, s
+        pool.append(s)
+    return None
 
 
 def missing_fields(p: AgentProfile) -> list[str]:
@@ -280,6 +316,8 @@ def _show(key: str, v: Any) -> str:
         return " > ".join(FACTOR_LABELS.get(x, x) for x in v)
     if key == "larger_area":
         return LARGER_LABELS.get(v, v)
+    if key == "strict_budget":
+        return STRICT_LABELS[bool(v)]
     if key in ("budget_manwon", "deposit_budget_manwon"):
         return f"{_g(v)}만 원"
     if key == "desired_commute_min":
@@ -325,6 +363,7 @@ def to_request(p: AgentProfile) -> RecommendRequest:
         desired_commute_min=p.desired_commute_min,  # type: ignore[arg-type]
         desired_area_m2=p.desired_area_m2,  # type: ignore[arg-type]
         larger_area=p.larger_area or "neutral",
+        strict_budget=p.strict_budget,
         timetable=p.timetable,
         exclusions=p.exclusions,
     )
@@ -350,12 +389,13 @@ def vs_target_lines(r: Any, req: RecommendRequest) -> list[str]:
         else:
             lines.append(f"편도 도보 평균 {_g(t)}분(희망보다 {_g(v.travel_min)}분 멂)")
     a = v.area_m2
+    py = f"약 {round(r.area_m2 / PYEONG_M2, 1):g}평"  # 평은 코드가 환산해 함께 보여 준다 (R-304·802)
     if a > 0:
-        lines.append(f"면적 {_g(r.area_m2)}㎡(희망보다 {_g(a)}㎡ 넓음)")
+        lines.append(f"면적 {_g(r.area_m2)}㎡({py}, 희망보다 {_g(a)}㎡ 넓음)")
     elif a == 0:
-        lines.append(f"면적 {_g(r.area_m2)}㎡(희망과 같음)")
+        lines.append(f"면적 {_g(r.area_m2)}㎡({py}, 희망과 같음)")
     else:
-        lines.append(f"면적 {_g(r.area_m2)}㎡(희망보다 {_g(-a)}㎡ 좁음)")
+        lines.append(f"면적 {_g(r.area_m2)}㎡({py}, 희망보다 {_g(-a)}㎡ 좁음)")
     return lines
 
 
@@ -424,7 +464,8 @@ def eligible_properties(p: AgentProfile, props: Iterable[Property], travel: dict
         if p.university and x.university != p.university:
             continue
         cost = monthly_fixed_cost(x, cfg)
-        if p.budget_manwon is not None and cost is not None and budget_exclusion_reason(cost, p.budget_manwon, cfg):
+        if p.budget_manwon is not None and cost is not None and budget_exclusion_reason(cost, p.budget_manwon, cfg,
+                                                                                        p.strict_budget):
             continue
         if deposit_exclusion_reason(x.deposit_manwon, p.deposit_budget_manwon, cfg):
             continue

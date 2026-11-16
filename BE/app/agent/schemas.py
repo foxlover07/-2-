@@ -50,6 +50,7 @@ class AgentProfile(BaseModel):
     desired_commute_min: Annotated[float | None, Field(gt=0)] = None
     desired_area_m2: Annotated[float | None, Field(gt=0)] = None
     larger_area: LargerArea | None = Field(None, description="말하지 않으면 None (계산은 '상관없음', R-303)")
+    strict_budget: bool = Field(False, description="True 면 상한 + 10만 원 여유 없이 상한을 넘는 매물을 뺀다 (R-402)")
     timetable: list[ClassSlot] = Field(default_factory=list)
     exclusions: list[ExclusionPlan] = Field(default_factory=list)
 
@@ -77,6 +78,8 @@ class ProfileChanges(BaseModel):
     budget_delta_manwon: float | None = Field(None, description="'10만 올려' → 10, '5만 줄여' → -5")
     deposit_budget_manwon: float | None = Field(None, description="보증금 상한, 만 원")
     clear_deposit_budget: bool = Field(False, description="'보증금은 상관없어' → true")
+    strict_budget: bool | None = Field(
+        None, description="'예산을 조금이라도 넘는 매물은 빼' → true, '조금 넘어도 괜찮아' → false. 말하지 않으면 null")
     desired_commute_min: float | None = Field(None, description="희망 통학 시간 (편도, 도보 분)")
     commute_delta_min: float | None = Field(None, description="'통학 5분 줄여' → -5")
     commute_not_walking: bool = Field(False, description="버스·지하철 등 도보가 아닌 시간으로 말했으면 true (그 숫자는 넣지 않는다)")

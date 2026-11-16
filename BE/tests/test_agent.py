@@ -299,3 +299,60 @@ def test_priority_table_r306(first, expected):
     cur = AgentProfile(**FULL)  # travel > cost (> area)
     p, _, _ = tools.apply_changes(cur, ProfileChanges(priority_first=first))
     assert p.priorities == expected
+
+
+# ---------------------------------------------------------------- 보완 후 코드 4건 (Syntitan C-011·014·045·111)
+
+def test_strict_budget_drops_slack_c011():
+    from app.scoring import budget_exclusion_reason
+    assert budget_exclusion_reason(85, 80) is None
+    assert budget_exclusion_reason(85, 80, strict=True)
+    cur = AgentProfile(**FULL)
+    p, _, _ = tools.apply_changes(cur, ProfileChanges(strict_budget=True))
+    assert p.strict_budget and tools.to_request(p).strict_budget
+    assert any("예산 여유" in line and "제외" in line for line in tools.change_lines(cur, p))
+    props = load_properties()
+    travel = load_travel_times(props)
+    loose = tools.run_recommendation(cur, props, travel)
+    strict = tools.run_recommendation(p, props, travel)
+    assert strict.top and all(x.monthly_cost_manwon <= 80 and not x.over_budget for x in strict.top)
+    assert strict.total_ranked < loose.total_ranked
+    assert len(tools.eligible_properties(p, props, travel)) == strict.total_ranked
+
+
+def test_timetable_overlap_is_asked_not_added_c014():
+    cur = AgentProfile(**FULL, timetable=[{"day": "월", "start": "09:00", "end": "10:30", "building": "공과대학"}])
+    p, notes, asks = tools.apply_changes(cur, ProfileChanges(timetable_add=[
+        SlotIn(day="월", start="10:00", end="11:00", building="공대")]))
+    assert p.timetable == cur.timetable and asks == ["timetable.conflict"] and "겹쳐요" in notes[0]
+    p, _, asks = tools.apply_changes(AgentProfile(**FULL), ProfileChanges(timetable_add=[
+        SlotIn(day="화", start="09:00", end="10:30", building="공대"), SlotIn(day="화", start="10:00", end="11:00", building="공대")]))
+    assert p.timetable == [] and asks == ["timetable.conflict"]
+    p, _, asks = tools.apply_changes(cur, ProfileChanges(timetable_add=[
+        SlotIn(day="월", start="10:30", end="12:00", building="공대")]))  # 끝나는 시각에 바로 시작하면 겹치지 않음
+    assert len(p.timetable) == 2 and asks == []
+    assert "겹치는 수업" in tools.question_text(cur, ["timetable.conflict"])
+
+
+def test_absolute_and_delta_together_c045():
+    cur = AgentProfile(**FULL)
+    p, _, _ = tools.apply_changes(cur, ProfileChanges(budget_manwon=70, budget_delta_manwon=10))
+    assert p.budget_manwon == 80
+    p, _, _ = tools.apply_changes(cur, ProfileChanges(desired_commute_min=20, commute_delta_min=-5))
+    assert p.desired_commute_min == 15
+    p, notes, _ = tools.apply_changes(cur, ProfileChanges(budget_manwon=5, budget_delta_manwon=-10))
+    assert p.budget_manwon == 80 and notes
+
+
+def test_area_line_shows_pyeong_by_code_c111():
+    props = load_properties()
+    travel = load_travel_times(props)
+    p = AgentProfile(**FULL)
+    t = tools.run_recommendation(p, props, travel).top[0]
+    line = next(x for x in t.vs_target if x.startswith("면적"))
+    assert f"약 {round(t.area_m2 / tools.PYEONG_M2, 1):g}평" in line and "희망" in line
+
+
+def test_rules_doc_mentions_code_fixes():
+    assert rules.version() == "1.4"
+    assert "예산 여유" in rules.section(4) and "평으로 환산" in rules.section(8)
