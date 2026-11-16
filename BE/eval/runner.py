@@ -31,30 +31,50 @@ class QuotaStop(RuntimeError):
 
 
 class Paced:
-    """LLM 호출 사이 간격을 둔다 (분당 rpm 회 이하). 한도 오류(quota)는 QuotaStop 으로 올린다."""
+    """LLM 호출 사이 간격을 둔다 (분당 rpm 회 이하).
+
+    한도 오류(429)가 나면: 하루 한도면 QuotaStop (이어 하기). 분당 한도이거나 종류를 모르면
+    minute_wait 초 기다렸다가 다시 하고, minute_retries 번 넘게 이어지면 QuotaStop.
+    """
 
     def __init__(self, llm: AgentLLM, rpm: float, sleep: Callable[[float], None] = time.sleep,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, minute_wait: float = 65, minute_retries: int = 3,
+                 log: Callable[[str], None] = print):
         self.llm, self.gap, self._sleep, self._clock = llm, 60.0 / rpm if rpm > 0 else 0.0, sleep, clock
+        self.minute_wait, self.minute_retries, self._log = minute_wait, minute_retries, log
         self._last = -1e9
         self.calls = 0
+        self.quota_waits = 0
+
+    def _scope(self) -> str | None:
+        scopes = [a.get("quota") for a in getattr(self.llm, "attempts", []) if a.get("result") == "quota"]
+        return "day" if "day" in scopes else ("minute" if "minute" in scopes else None)
 
     @property
     def last_model(self) -> str | None:
         return getattr(self.llm, "last_model", None)
 
     def _go(self, name: str, *args: Any) -> Any:
-        wait = self._last + self.gap - self._clock()
-        if wait > 0:
-            self._sleep(wait)
-        self._last = self._clock()
-        self.calls += 1
-        try:
-            return getattr(self.llm, name)(*args)
-        except LLMError as e:
-            if e.kind == "quota":
-                raise QuotaStop(str(e)) from e
-            raise
+        for attempt in range(self.minute_retries + 1):
+            wait = self._last + self.gap - self._clock()
+            if wait > 0:
+                self._sleep(wait)
+            self._last = self._clock()
+            self.calls += 1
+            try:
+                return getattr(self.llm, name)(*args)
+            except LLMError as e:
+                if e.kind != "quota":
+                    raise
+                scope = self._scope()
+                if scope == "day":
+                    raise QuotaStop("하루 한도") from e
+                if attempt == self.minute_retries:
+                    raise QuotaStop(f"한도 오류가 {attempt + 1}번 이어짐 ({scope or '종류 모름'})") from e
+                self.quota_waits += 1
+                self._log(f"  분당 한도({scope or '종류 모름'}) — {self.minute_wait:g}초 기다렸다가 다시 합니다.")
+                self._sleep(self.minute_wait)
+        raise AssertionError("unreachable")
 
     def extract(self, *a: Any) -> Any:
         return self._go("extract", *a)
@@ -295,8 +315,8 @@ def run(llm: AgentLLM, layers: Iterable[str], out_path: Path, *, split: str = "a
                     else:
                         res = run_l4(llm, case, data)
                     err = None
-                except QuotaStop:
-                    log(f"한도에 걸려 멈춤: {layer} {case['id']} 부터 이어서 돌리면 됩니다 (--resume).")
+                except QuotaStop as e:
+                    log(f"한도에 걸려 멈춤 ({e}): {layer} {case['id']} 부터 이어서 돌리면 됩니다 (--resume).")
                     return False
                 except LLMError as e:
                     res, err = {"checks": {}, "output": None}, f"LLMError:{e.kind}"

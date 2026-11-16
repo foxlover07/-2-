@@ -75,8 +75,8 @@ def run(llm: AgentLLM, questions: list[dict[str, str]], out_path: Path, *, data:
             try:
                 state = run_turn(g, f"{session_prefix}-{q['case_id']}", q["input"], None)
                 err = None
-            except QuotaStop:
-                log(f"한도에 걸려 멈춤: {q['case_id']} 부터 이어서 돌리면 됩니다 (--resume).")
+            except QuotaStop as e:
+                log(f"한도에 걸려 멈춤 ({e}): {q['case_id']} 부터 이어서 돌리면 됩니다 (--resume).")
                 return False
             except LLMError as e:
                 state, err = {}, f"LLMError:{e.kind}"

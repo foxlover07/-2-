@@ -98,15 +98,50 @@ def test_l3_oracle_passes(case):
     assert res["checks"]["plan"], res["why"]
 
 
-def test_paced_spaces_calls_and_stops_on_quota():
+def _paced(llm, **kw):
     t = [0.0]
     slept: list[float] = []
-    llm = ScriptedLLM([X("greeting"), LLMError("한도", "quota")])
-    p = runner.Paced(llm, rpm=12, sleep=lambda s: (slept.append(s), t.__setitem__(0, t[0] + s)), clock=lambda: t[0])
+    p = runner.Paced(llm, rpm=12, sleep=lambda s: (slept.append(s), t.__setitem__(0, t[0] + s)), clock=lambda: t[0],
+                     log=lambda s: None, **kw)
+    return p, slept
+
+
+def test_paced_spaces_calls():
+    p, slept = _paced(ScriptedLLM([X("greeting"), X("greeting")]))
     p.extract("a", {})
-    with pytest.raises(runner.QuotaStop):
-        p.extract("b", {})
+    p.extract("b", {})
     assert slept == [5.0]
+
+
+def test_paced_waits_on_minute_quota_then_continues():
+    llm = ScriptedLLM([LLMError("한도", "quota"), X("greeting")])
+    llm.attempts = [{"result": "quota", "quota": "minute"}]
+    p, slept = _paced(llm)
+    assert p.extract("a", {}).intent == "greeting"
+    assert 65 in slept and p.quota_waits == 1
+
+
+def test_paced_stops_on_daily_quota():
+    llm = ScriptedLLM([LLMError("한도", "quota"), X("greeting")])
+    llm.attempts = [{"result": "quota", "quota": "day"}]
+    p, _ = _paced(llm)
+    with pytest.raises(runner.QuotaStop, match="하루"):
+        p.extract("a", {})
+
+
+def test_paced_stops_after_repeated_unknown_quota():
+    llm = ScriptedLLM([LLMError("한도", "quota")] * 5)
+    p, slept = _paced(llm, minute_retries=2)
+    with pytest.raises(runner.QuotaStop, match="3번"):
+        p.extract("a", {})
+    assert slept.count(65) == 2
+
+
+def test_quota_scope_from_error_text():
+    from app.agent.llm import quota_scope
+    assert quota_scope(Exception("429 RESOURCE_EXHAUSTED quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier")) == "day"
+    assert quota_scope(Exception("429 quotaId: GenerateRequestsPerMinutePerProjectPerModel-FreeTier")) == "minute"
+    assert quota_scope(Exception("429")) is None
 
 
 def test_run_writes_rows_and_summary(tmp_path):
@@ -124,7 +159,7 @@ def test_run_writes_rows_and_summary(tmp_path):
     # 이어 하기: 한도에 걸리면 False, 다시 돌리면 남은 것만
     out2 = tmp_path / "q.jsonl"
     assert not runner.run(ScriptedLLM([L2_ORACLE["x15"], LLMError("q", "quota")]) if False else
-                          runner.Paced(ScriptedLLM([L2_ORACLE["x15"], LLMError("q", "quota")]), rpm=0),
+                          runner.Paced(ScriptedLLM([L2_ORACLE["x15"]] + [LLMError("q", "quota")] * 5), rpm=0, sleep=lambda s: None, log=lambda s: None),
                           ["L2"], out2, ids=case_ids, data=data, log=lambda s: None)
     assert [r["id"] for r in runner.load_rows(out2)] == ["x15"]
     json.loads(out2.read_text(encoding="utf-8").splitlines()[0])

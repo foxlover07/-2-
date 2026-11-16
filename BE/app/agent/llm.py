@@ -166,6 +166,16 @@ def _limit_headers(e: BaseException) -> dict[str, str]:
         return {}
 
 
+def quota_scope(e: BaseException) -> str | None:
+    """429 가 하루 한도인지 분당 한도인지 (오류 문구의 quotaId 로 판단). 진단용이며 답에는 영향이 없다."""
+    s = str(e)
+    if "PerDay" in s or "per day" in s.lower():
+        return "day"
+    if "PerMinute" in s or "per minute" in s.lower():
+        return "minute"
+    return None
+
+
 def _content_text(content: Any) -> str:
     if isinstance(content, str):
         return content
@@ -253,7 +263,7 @@ class GeminiLLM:
                 except Exception as e:  # noqa: BLE001 — 외부 호출 실패. 키가 들어갈 수 있는 원문 대신 종류만 남긴다
                     last = self._classify(e)
                     self.attempts.append({"model": model, "result": last, "error": type(e).__name__,
-                                          "status": getattr(e, "status_code", None),
+                                          "status": getattr(e, "status_code", None), "quota": quota_scope(e),
                                           "s": round(time.monotonic() - t0, 1), **_limit_headers(e)})
                     if last == "busy" and attempt < RETRIES:
                         self._sleep(self._backoff(attempt, e))
