@@ -38,3 +38,13 @@ def test_run_grade_and_summary(tmp_path):
     md = sr.summary_md(rows, {"label": "t"}, {"C-001": "계약·거래", "C-002": "추천 조건"}, rubric, before=rows)
     assert "| 전체 | 3/3 | 3/3 |" in md and "범위 밖 안내 (fraud_registry) | 2" in md
     json.loads(out.read_text(encoding="utf-8").splitlines()[0])
+
+
+def test_rubric_file_is_valid():
+    """커밋된 판정 기준(rubric.jsonl)의 키·칸·학교가 실행기와 규칙 문서에 맞는지."""
+    path = sr.PKG / "rubric.jsonl"
+    assert path.exists()
+    assert sr.check_rubric(path) == []
+    rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    base = {r["case_id"] for r in rows if r["case_id"].count("-") == 1}
+    assert len(base) == 134

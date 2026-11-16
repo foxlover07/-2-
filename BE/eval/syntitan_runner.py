@@ -27,6 +27,7 @@ from app.agent import tools
 from app.agent.graph import build_graph, run_turn
 from app.agent.llm import AgentLLM, LLMError
 from app.agent.schemas import AgentProfile
+from eval.cases_check import L4_KEYS, PROFILE_FIELDS, buildings_by_university
 from eval.runner import QuotaStop, check_l4_turn
 
 PKG = Path(__file__).resolve().parent / "syntitan"
@@ -60,6 +61,32 @@ def load_rubric(path: Path | None) -> dict[str, dict[str, Any]]:
             r = json.loads(line)
             out[r["case_id"]] = r["expect"]
     return out
+
+
+def check_rubric(path: Path) -> list[str]:
+    """판정 기준 형식 검사: 판정 키·칸 이름·학교가 실행기·규칙 문서와 맞는지."""
+    errs: list[str] = []
+    unis = set(buildings_by_university())
+    seen: set[str] = set()
+    for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        cid, e = r.get("case_id", f"#{i}"), r.get("expect", {})
+        if cid in seen:
+            errs.append(f"{cid}: 중복")
+        seen.add(cid)
+        if not r.get("rules"):
+            errs.append(f"{cid}: rules 없음")
+        errs += [f"{cid}: 모르는 판정 키 {k}" for k in set(e) - L4_KEYS]
+        for w in ("when_zero_left", "when_some_left"):
+            errs += [f"{cid}: {w} 의 모르는 키 {k}" for k in set(e.get(w, {})) - {"applied", "exclusions_count", "asks", "starts_with"}]
+        for f, v in (e.get("profile") or {}).items():
+            if f.split(".")[0] not in PROFILE_FIELDS:
+                errs.append(f"{cid}: 모르는 칸 {f}")
+            if f == "university" and v is not None and v not in unis:
+                errs.append(f"{cid}: 지원하지 않는 학교 {v}")
+    return errs
 
 
 def run(llm: AgentLLM, questions: list[dict[str, str]], out_path: Path, *, data: Callable[[], Any],
