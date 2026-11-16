@@ -130,7 +130,7 @@ def run(llm: AgentLLM, questions: list[dict[str, str]], out_path: Path, *, data:
 def _slim(state: dict[str, Any]) -> dict[str, Any]:
     """나중에 판정(check_l4_turn)에 필요한 상태만."""
     keys = ("intent", "status", "asks", "recommended", "exclusion_applied", "exclusion_blocked", "current_profile",
-            "response", "facts", "last_recommendation", "scenario_recommendation")
+            "response", "facts", "last_recommendation", "scenario_recommendation", "extraction", "explanation")
     return {k: state.get(k) for k in keys}
 
 

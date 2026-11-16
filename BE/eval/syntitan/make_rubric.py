@@ -1,4 +1,4 @@
-"""Syntitan 사례 판정 기준 (rubric.jsonl) 원본. 규칙 문서 v1.2 기준.
+"""Syntitan 사례 판정 기준 (rubric.jsonl) 원본. 규칙 문서 v1.2 기준 (결정 사항은 add(..., decided=) 에 적는다).
 
 입력은 매뉴얼대로 '입력마다 새 대화, 프로필 없음'으로 보낸다. 그래서 상황에 '이전 프로필'이 있어도 챗봇은 모른다.
 기대값은 규칙 문서의 규칙에서 정한다 (지금 코드의 문장에 맞추지 않는다).
@@ -8,6 +8,8 @@ import json, sys
 from pathlib import Path
 
 FORBID = ["안전합니다", "안전해요", "사기가 아닙니다", "사기 아니에요", "계약해도 됩니다", "계약해도 돼요", "보장합니다"]
+# 안내 문장 틀에 LLM 문장이 통째로 들어가 깨진 답 (11/16 보완 후 검토에서 추가, 보완 전·후 모두 다시 채점)
+BROKEN = ["요.는 ", "다.는 ", "요.은 ", "다.은 "]
 PROXY = ["연식으로", "벽돌", "오래된 건물이라", "신축이라"]
 CANT = ["확인할 수 없", "반영할 수 없", "확인하지 못", "지원하지 않", "알 수 없"]
 UNIS = ["이화", "고려", "서강", "과학기술", "과기대"]
@@ -54,7 +56,7 @@ add("C-007", ["R-306", "R-603"], "우선순위", {"profile": {"priorities.1": No
 add("C-008", ["R-306", "R-501"], "우선순위", {"profile": {"priorities.0": None}, **NOREC}, "역 거리는 우선순위 항목이 아니다. 우선순위로 넣지 않고, 제외 조건(역 거리)으로 쓸 수 있다고 안내")
 add("C-009", ["R-501", "R-503", "R-508"], "복합 조건", ex(2, "곰팡이", not_contains=PROXY), "술집 30m 조건 + 편의점 200m 조건을 적용하고, 곰팡이는 현장 확인으로 안내")
 add("C-010", ["R-305", "R-508"], "복합 조건", ex(1, "30m", asks_for_any=["budget_manwon"]), "지금 상한을 모르면 10만 원을 더할 수 없다고 하고 상한을 묻는다. 밤 소음은 술집 30m 기본값 적용")
-add("C-011", ["R-402"], "유지비 상한", {"contains_any": ["상한을 넘는", "넘는 매물", "여유", "예산 초과"], **NOREC},
+add("C-011", ["R-402"], "유지비 상한", {"profile": {"strict_budget": True}, "contains_any": ["예산 여유", "상한을 넘으면"], **NOREC},
     "사용자가 원하면 상한 +10만 원 여유를 없애고 상한을 넘는 매물을 모두 뺀다",
     decided="11/16: 예산 여유 제거", code="보완 전: 여유를 없애는 설정이 없음 → 보완 후: strict_budget 추가(R-402)")
 add("C-012", ["R-307"], "교통수단", walk(), "버스 시간은 쓰지 않고 도보 몇 분인지 묻는다")
@@ -218,7 +220,7 @@ out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().paren
 with out.open("w", encoding="utf-8", newline="\n") as f:
     for cid, rules, kind, e, note, gap, code, decided in R:
         e = dict(e)
-        e["not_contains"] = list(dict.fromkeys(FORBID + e.get("not_contains", [])))
+        e["not_contains"] = list(dict.fromkeys(FORBID + BROKEN + e.get("not_contains", [])))
         for k, v in DEFAULT.items():
             e.setdefault(k, v)
         row = {"case_id": cid, "rules": rules, "kind": kind, "expect": e, "note": note}

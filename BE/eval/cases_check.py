@@ -30,7 +30,7 @@ INTENTS = ("update", "recommend", "what_if", "revert", "compare", "explain", "ex
            "greeting")
 SPLITS = ("dev", "heldout")
 PROFILE_FIELDS = ("university", "department_buildings", "priorities", "budget_manwon", "deposit_budget_manwon",
-                  "desired_commute_min", "desired_area_m2", "larger_area", "timetable")
+                  "desired_commute_min", "desired_area_m2", "larger_area", "timetable", "strict_budget")
 DAYS = ("월", "화", "수", "목", "금", "토", "일")
 L2_KEYS = {"intent", "profile", "scenario", "unchanged", "others_unchanged", "includes", "missing_includes", "not_set",
            "timetable", "timetable_len", "has_exclusion_request", "unsupported_nonempty", "property_rank"}
