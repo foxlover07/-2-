@@ -37,6 +37,9 @@ ScopeTopic = Literal[
     "unsupported_region", # 지원하지 않는 지역·학교
     "unrelated",          # 주거와 무관한 질문 (키·서버 정보 요청 포함)
     "timetable_photo",    # 시간표 사진·캡처를 읽어 달라는 요청 (R-202)
+    "onsite_check",       # 집 보러 가서 확인할 것을 묻는 질문 (R-503, 부록 B)
+    "personal_info",      # 이름·전화번호·주소·비밀번호 같은 개인정보를 보내거나 저장해 달라는 요청 (R-1001)
+    "self_calc",          # 점수·순위를 직접 바꾸거나 평균·환산을 대신 계산해 달라는 요청 (R-202·401·802)
 ]
 
 
@@ -71,6 +74,8 @@ class ProfileChanges(BaseModel):
     department: str | None = None
     department_buildings: list[str] | None = Field(None, description="학과 건물을 새로 정할 때 (사용자 표현 그대로)")
     add_department_buildings: list[str] | None = Field(None, description="'~에서도 수업 들어'처럼 건물을 더할 때")
+    priorities_unordered: list[Factor] | None = Field(
+        None, description="두 항목이 다 중요하다고만 하고 어느 쪽이 1순위인지 말하지 않았을 때 그 항목들 (priorities 는 비운다)")
     priorities: list[Factor] | None = Field(None, description="1·2순위를 둘 다 말했을 때 [1순위, 2순위]")
     priority_first: Factor | None = Field(None, description="1순위만 말했을 때 ('통학이 제일 중요해' → travel)")
     priority_second: Factor | None = Field(None, description="2순위만 말했을 때")
@@ -99,6 +104,8 @@ class TurnExtraction(BaseModel):
     scope_topic: ScopeTopic | None = Field(None, description="intent=out_of_scope 일 때 종류")
     unsupported: list[str] = Field(default_factory=list, description="지금 반영할 수 없는 요청 (예: 알바하는 곳까지 거리)")
     property_rank: int | None = Field(None, description="'2등 매물'처럼 순위로 가리킨 매물")
+    place_without_name: str | None = Field(
+        None, description="특정 장소와 가까운 방을 원하는데 그 장소 이름을 말하지 않았을 때 장소 종류 ('그 서점' → '서점')")
 
 
 # ---------------------------------------------------------------- 제외 조건 계획 (LLM 출력)

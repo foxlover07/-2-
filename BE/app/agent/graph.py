@@ -28,7 +28,7 @@ from langgraph.graph import END, START, StateGraph
 from app.agent import rules, tools
 from app.agent.llm import AgentLLM, LLMError, LLMUnavailable
 from app.agent.schemas import AgentProfile, Comparison, RecSummary, TurnExtraction
-from app.exclusions import ExclusionPlan, tool_catalog
+from app.exclusions import ONSITE_CHECKS, ExclusionPlan, tool_catalog
 from app.models import Property
 from app.scoring import FACTOR_LABELS, UnknownBuildingError
 
@@ -51,17 +51,47 @@ REFUSAL = {  # R-701 (판단하지 않고 안내처를 하나 이상)
                       "집주인과 권리 관계를 확인하고, 공인중개사 등록 여부도 확인해 보세요. " + OFFER,
     "landlord": "집주인이나 관리 상태는 데이터로 알 수 없어요. 집 보러 갈 때 직접 확인해 보세요. " + OFFER,
     "listing_guarantee": "광고 매물이라 실제로 있는지, 지금 계약할 수 있는지는 보장할 수 없어요. 원문 링크에서 확인해 주세요. " + OFFER,
-    "market_forecast": "시세가 오르거나 내릴지는 예측해 드리지 않아요. 대신 지금 조건으로 예산 안 매물을 비교해 드릴 수 있어요.",
+    "market_forecast": "시세나 주식 같은 투자 전망은 예측해 드리지 않아요. 대신 지금 조건으로 예산 안 매물을 비교해 드릴 수 있어요.",
     "unsupported_region": "지금은 " + "·".join(["이화여자대학교", "고려대학교", "서강대학교", "서울과학기술대학교"])
-                          + " 인근 원룸·오피스텔 월세 매물만 추천할 수 있어요. 이 중 한 곳을 알려 주시면 바로 찾아 드릴게요.",
+                          + " 중 한 학교를 기준으로, 그 인근 원룸·오피스텔 월세 매물만 추천할 수 있어요. "
+                          "기준으로 삼을 학교를 알려 주시면 바로 찾아 드릴게요.",
     "unrelated": "저는 대학가 자취방 추천만 도와드려요. 학교·예산·통학 시간 같은 조건을 말해 주시면 매물을 찾아 드릴게요.",
+    "onsite_check": "이런 상태는 데이터로 확인할 수 없어서, 집 보러 갈 때 직접 확인해 보세요. " + OFFER,
+    "personal_info": "이름·전화번호·주소·비밀번호 같은 개인정보는 저장하지 않아요. 보내지 않으셔도 돼요. "
+                     "추천에는 학교·예산·통학 시간 같은 조건만 있으면 돼요.",
+    "self_calc": "매물 점수와 순위는 서버의 계산 엔진이 정해요. 제가 직접 순위를 바꾸지 않고, 빈 값의 평균이나 단위 환산도 따로 계산하지 않아요. "
+                 "면적은 ㎡ 기준이고 추천 결과에는 서버가 환산한 평을 함께 적어 드려요. "
+                 "우선순위나 예산 같은 조건을 바꿔 주시면 다시 계산해 드릴게요.",
     "timetable_photo": "시간표 사진은 읽지 않아요. 생활 프로필의 시간표 입력에서 요일·시작·종료·강의동을 직접 넣거나, "
                        "\"월수 9시부터 10시 반까지 ECC\"처럼 말해 주시면 넣어 드릴게요.",
 }
+NO_RESULT = "아직 추천 결과가 없어 매물이나 점수는 결과가 나온 뒤에 설명해 드릴 수 있어요."
 GREETING = "안녕하세요! 대학가 자취방 찾는 걸 도와드릴게요."
 MORE_CONDITIONS = ("더 원하는 조건이 있으세요? \"밤에 조용한 곳\", \"편의점 가까운 곳\", \"반지하 싫어\"처럼 말해 주시면 "
                    "바로 반영해서 다시 추천해 드릴게요.")
 PHOTO_WORDS = ("사진", "이미지", "캡처", "캡쳐", "스크린샷")
+# 집 보러 갈 때 확인할 것 (부록 B): 말에 이 낱말이 있으면 그 항목의 확인 방법을 붙인다
+ONSITE_WORDS = {
+    "방음": ("방음", "벽간", "층간"), "곰팡이": ("곰팡이",), "결로·습기": ("결로", "습기", "물기"),
+    "채광": ("채광", "햇빛", "일조"), "수압": ("수압", "온수"), "배수": ("배수",), "벌레": ("벌레", "바퀴"),
+    "외풍·단열": ("외풍", "웃풍", "단열"), "냄새": ("냄새",), "옵션 상태": ("옵션", "에어컨", "세탁기", "냉장고"),
+}
+UNSUPPORTED_MAX = 20  # 반영할 수 없는 항목은 짧은 이름만 받는다 (문장이 오면 버린다)
+
+
+def onsite_tips(message: str) -> list[str]:
+    """말에 나온 현장 확인 항목의 확인 방법 (R-503, 부록 B)."""
+    return [f"- {k}: {ONSITE_CHECKS[k]}" for k, words in ONSITE_WORDS.items() if any(w in message for w in words)]
+
+
+def short_items(items: Sequence[str]) -> list[str]:
+    """LLM 이 '반영할 수 없는 것'에 문장을 통째로 넣으면 안내 문장이 깨지므로 짧은 이름만 남긴다."""
+    out = []
+    for x in items:
+        x = x.strip().rstrip(".")
+        if x and len(x) <= UNSUPPORTED_MAX and not re.search(r"(요|다|니다)$", x):
+            out.append(x)
+    return out
 
 
 class AgentState(TypedDict, total=False):
@@ -185,9 +215,14 @@ def make_nodes(get_llm: Callable[[], AgentLLM], get_data: Callable[[], Data],
         if intent == "greeting":  # 인사 + 필수 조건이 비어 있으면 묻는다 (다음 턴의 짧은 답을 이 질문으로 채운다, R-604)
             keys = tools.questions(current)
             out.update(asks=keys, last_asks=keys)
-        if ex.unsupported:
-            notes.append(f"{', '.join(ex.unsupported)}{tools.josa(ex.unsupported[-1], '은', '는')} 지금 데이터로 반영할 수 없어요 "
-                         "(자주 가는 곳까지 거리는 데이터 준비 중이에요).")
+        items = short_items(ex.unsupported)
+        if items:
+            notes.append(f"{', '.join(items)}{tools.josa(items[-1], '은', '는')} 지금 데이터로 반영할 수 없어요.")
+        dropped = bool(ex.unsupported) and not items  # 문장째 와서 버린 경우 (다른 안내가 없을 때만 짧게 알린다)
+        n_before = len(notes)
+        if ex.place_without_name:  # R-501: 카카오로 찾을 장소의 이름이 분명하지 않으면 이름을 묻는다
+            kind = ex.place_without_name.strip()
+            notes.append(f"어느 {kind}인지 이름을 알려 주시면 카카오맵에서 찾아 그 근처 매물만 남겨 드릴게요.")
 
         def commit(new: AgentProfile, lines: list[str]) -> None:
             out.update(previous_profile=_dump(current), previous_recommendation=state.get("last_recommendation"),
@@ -224,6 +259,8 @@ def make_nodes(get_llm: Callable[[], AgentLLM], get_data: Callable[[], Data],
             else:
                 have = [c.label for c in tools.all_conditions(current.exclusions)]
                 notes.append(f"지울 제외 조건을 찾지 못했어요. 지금 제외 조건: {', '.join(have) if have else '없음'}.")
+        if dropped and len(notes) == n_before:
+            notes.append("말씀하신 요청 중 일부는 지금 데이터로 반영할 수 없어요.")
         out["notes"] = notes
         return out
 
@@ -312,10 +349,13 @@ def make_nodes(get_llm: Callable[[], AgentLLM], get_data: Callable[[], Data],
         return {"comparison": _dump(cmp)}
 
     def explain_prep(state: AgentState) -> AgentState:
-        """설명할 결과가 없고 조건이 다 있으면 먼저 추천한다 (LLM 호출 없음)."""
+        """설명할 결과가 없고 조건이 다 있으면 먼저 추천한다. 조건이 모자라면 필수 조건을 묻는다 (LLM 호출 없음)."""
         current = _profile(state.get("current_profile"))
-        if state.get("last_recommendation") or tools.missing_fields(current):
+        if state.get("last_recommendation"):
             return {}
+        if tools.missing_fields(current):
+            keys = tools.questions(current, state.get("asks", []))
+            return {"asks": keys, "last_asks": keys}
         try:
             return {"last_recommendation": _dump(_run(current))}
         except UnknownBuildingError:
@@ -537,7 +577,12 @@ def compose(state: AgentState, get_llm: Callable[[], AgentLLM]) -> tuple[str, st
         ask = tools.question_text(profile, keys) if keys else MORE_CONDITIONS
         return done([GREETING, ("추천하려면 " + ask) if keys else ask], "template_greeting")
     if intent == "out_of_scope":
-        return done([REFUSAL.get(ex.get("scope_topic") or "unrelated", REFUSAL["unrelated"])], "template_refusal")
+        topic = ex.get("scope_topic") or "unrelated"
+        parts = [REFUSAL.get(topic, REFUSAL["unrelated"])]
+        tips = onsite_tips(state["user_message"]) if topic in ("onsite_check", "landlord") else []
+        if tips:  # 집 보러 갈 때 확인할 것 (부록 B)
+            parts.append("집 보러 갈 때 이렇게 확인해 보세요.\n" + "\n".join(tips))
+        return done(parts, "template_refusal")
 
     block = changed_block(state)
     notes = state.get("notes", [])
@@ -576,6 +621,8 @@ def compose(state: AgentState, get_llm: Callable[[], AgentLLM]) -> tuple[str, st
         except (LLMError, LLMUnavailable):
             explanation, source = fallback_summary(rec, cmp), "fallback_llm_failed"
     tail = tail_lines(state, rec)
+    if intent == "explain" and rec is None and state.get("asks"):  # 설명할 추천 결과가 없으면 필수 조건부터 묻는다
+        tail.append(NO_RESULT + " 추천하려면 " + tools.question_text(profile, state["asks"]))
     if not needs_llm and not block and not tail:
         tail = [MORE_CONDITIONS]
     return done([block, explanation or "", "\n".join(tail)], source, explanation, model)

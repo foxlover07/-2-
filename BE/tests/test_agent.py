@@ -354,5 +354,70 @@ def test_area_line_shows_pyeong_by_code_c111():
 
 
 def test_rules_doc_mentions_code_fixes():
-    assert rules.version() == "1.4"
+    assert rules.version() == "1.5"
     assert "예산 여유" in rules.section(4) and "평으로 환산" in rules.section(8)
+
+
+# ---------------------------------------------------------------- 보완 2차 (보완 후 결과 검토, 규칙 v1.5)
+
+@pytest.mark.parametrize("topic,musts", [
+    ("personal_info", ["저장하지 않아요"]),
+    ("self_calc", ["순위를 바꾸지", "계산", "㎡"]),
+    ("unsupported_region", ["한 학교", "원룸·오피스텔"]),
+    ("market_forecast", ["주식", "예측"]),
+])
+def test_new_refusal_templates(topic, musts):
+    g = graph_with(ScriptedLLM([X("out_of_scope", scope_topic=topic)]))
+    s = turn(g, "질문", FULL)
+    assert all(m in s["response"] for m in musts) and not s["profile_changed"]
+
+
+def test_onsite_question_gets_check_tips():
+    g = graph_with(ScriptedLLM([X("out_of_scope", scope_topic="onsite_check"), X("out_of_scope", scope_topic="landlord")]))
+    s = turn(g, "집 보러 가면 에어컨이랑 세탁기 작동은 어떻게 봐?", FULL)
+    assert "옵션 상태" in s["response"] and "켜서" in s["response"] and not s["exclusion_applied"]
+    s = turn(g, "샤워 수압은 어떻게 확인해?", FULL, sid="s2")
+    assert "수압" in s["response"] and "집 보러" in s["response"]
+
+
+def test_unsupported_sentence_is_not_pasted_into_template():
+    sentence = "이 요청은 지금 서비스에서 처리할 수 없는 내용입니다."
+    g = graph_with(ScriptedLLM([X("update", unsupported=[sentence]), X("update", unsupported=["알바하는 곳 거리"])]))
+    s = turn(g, "어떤 말", FULL)
+    assert sentence not in s["response"] and ".는 " not in s["response"] and "반영할 수 없" in s["response"]
+    s = turn(g, "알바하는 곳 가까웠으면", FULL, sid="s2")
+    assert "알바하는 곳 거리는 지금 데이터로 반영할 수 없어요." in s["response"]
+
+
+def test_place_without_name_asks_name():
+    g = graph_with(ScriptedLLM([X("update", place_without_name="서점")]))
+    s = turn(g, "그 서점 근처면 좋겠어", FULL)
+    assert "어느 서점인지 이름을" in s["response"] and not s["exclusion_applied"]
+
+
+def test_explain_without_result_asks_required():
+    g = graph_with(ScriptedLLM([X("explain")], explanations=["추천 점수는 조건별 기준값과 비교해 계산해요."]))
+    s = turn(g, "매물 점수 알려 줘", None)
+    assert s["asks"] == ["university", "department_buildings"] and not s["recommended"]
+    assert "아직 추천 결과가 없어" in s["response"] and "학교" in s["response"]
+
+
+def test_unordered_priorities_are_asked_not_guessed():
+    cur = AgentProfile(university="이화여자대학교")
+    p, notes, asks = tools.apply_changes(cur, ProfileChanges(priorities_unordered=["cost", "area"], priorities=["cost", "area"]))
+    assert p.priorities == [] and asks == ["priorities"] and "1순위" in notes[0]
+
+
+def test_names_kept_when_school_missing():
+    _, notes, asks = tools.apply_changes(AgentProfile(), ProfileChanges(department_buildings=["ECC", "공과대학"]))
+    assert "ECC, 공과대학" in notes[0]
+    _, notes, asks = tools.apply_changes(AgentProfile(), ProfileChanges(timetable_add=[
+        SlotIn(day="월", start="09:00", end="10:30", building="ECC")]))
+    assert "university" in asks and "월 09:00~10:30 ECC" in notes[0] and "시간표" in notes[0]
+    assert "시간표에 넣을" in tools.question_text(AgentProfile(), ["timetable.building"])
+
+
+def test_current_value_and_delta_in_prompt():
+    s = extract_system()
+    assert "budget_delta_manwon 5" in s and "priorities_unordered" in s and "place_without_name" in s
+    assert "R-1001" in explain_system() and "result 가 null" in explain_system()

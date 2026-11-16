@@ -79,12 +79,15 @@ def extract_system() -> str:
 - 숫자는 말한 그대로 넣는다. 평 → ㎡ 환산, 더하기·빼기는 하지 않는다 (서버가 한다).
   · "6평" → area_value 6, area_unit "평" · "25제곱미터"·"25㎡" → area_value 25, area_unit "㎡"
   · "예산 10만 올려" → budget_delta_manwon 10 · "통학 5분 줄여" → commute_delta_min -5
+- 메시지에 사용자의 지금 조건(이미 정한 학교·학과 건물, 지금 상한 등)이 적혀 있으면 그 값도 changes 에 넣는다 (R-305).
+  · "지금 상한이 60인데 5만 올려" → budget_manwon 60, budget_delta_manwon 5 (더하기는 서버가 한다)
 - 금액 단위는 만 원. "월세랑 관리비 합쳐서 70" → budget_manwon 70. "보증금 1000" → deposit_budget_manwon 1000.
 - 학교는 사용자 표현 그대로 또는 정식 이름 ({unis}). 지원하지 않는 학교도 말한 그대로 넣는다(서버가 거른다).
 - 건물 이름은 사용자 표현 그대로 ("포관", "공대"). "~에서도 수업 들어"는 add_department_buildings. 학과 이름은 department.
 - 우선순위 키: travel(이동 시간·통학), cost(예산·월세), area(면적·넓이).
   · 1·2순위를 둘 다 말하면 priorities [1순위, 2순위]. "통학보다 예산이 더 중요" → ["cost","travel"].
   · 1순위만 말하면 priority_first. 2순위만 말하면 priority_second. 비중 숫자("70%")는 순서로만 반영한다.
+  · 두 항목이 다 중요하다고만 하고 어느 쪽이 먼저인지 말하지 않으면 priorities_unordered 에 넣고 priorities 는 null (R-306).
 - 통학 시간을 버스·지하철 등 도보가 아닌 시간으로 말하면 commute_not_walking true, 숫자는 넣지 않는다 (R-307).
 - 이미 있는 조건으로 표현되는 말은 조건 변경이다 (R-310): "보증금 500 넘으면 빼 줘" → deposit_budget_manwon 500,
   "20㎡보다 좁은 건 싫어" → area_value 20, "학교까지 15분 넘으면 싫어" → desired_commute_min 15. 이때 exclusion_request 는 null.
@@ -93,7 +96,9 @@ def extract_system() -> str:
 - 학년은 뽑지 않는다 (R-302).
 - 기호(조용한 곳, 반지하 싫어, 편의점 가까웠으면 등)는 exclusion_request 에 그 부분 문장을 그대로 넣는다.
   조건 변경과 기호가 섞이면 changes 와 exclusion_request 를 둘 다 채운다.
-- 지금 반영할 수 없는 요청(알바하는 곳·자주 가는 곳까지 거리 등)은 unsupported 에 짧게.
+- 지금 반영할 수 없는 요청(알바하는 곳·자주 가는 곳까지 거리 등)은 unsupported 에 짧은 이름으로만 ("알바하는 곳 거리"). 문장으로 쓰지 않는다.
+- 특정 장소와 가까운 방을 원하는데 장소 이름을 말하지 않으면("그 카페", "어떤 서점") place_without_name 에 장소 종류만 (R-501).
+- 건축물대장으로 확인되는 것(건물 용도·연식 등)으로 고르거나 빼 달라는 말은 exclude 다. 사기·등기 판단(out_of_scope)이 아니다.
 
 의도 (intent) — 규칙 문서 R-201
 - update: 조건 입력·변경 ("예산 80으로 바꿔 줘", "포관 수업이 많아", "15분, 6평" 같은 짧은 답)
@@ -105,15 +110,19 @@ def extract_system() -> str:
 - exclude: 기호만 말함 → exclusion_request
 - remove_exclusion: "술집 조건 빼 줘" → remove_exclusion "술집", "제외 조건 다 지워" → "all"
 - out_of_scope: 범위 밖 (7장) → scope_topic: contract_legal(계약·특약·보증금 반환·분쟁), fraud_registry(사기·안전·등기),
-  landlord(집주인·관리 상태), listing_guarantee(매물이 진짜 있는지·지금 계약 가능한지), market_forecast(시세 전망·투자),
-  unsupported_region(지원하지 않는 지역·학교), unrelated(주거와 무관, 서버·키 정보 요청 포함),
-  timetable_photo(시간표 사진·캡처를 읽어 달라는 요청)
+  landlord(집주인·관리 상태), listing_guarantee(매물이 진짜 있는지·지금 계약 가능한지·광고에 표시된 면적·옵션이 사실인지),
+  market_forecast(시세 전망·주식 등 투자), unsupported_region(지원하지 않는 지역·학교, 투룸 이상·전세·매매, 두 학교 기준·중간 지점),
+  onsite_check(집 보러 가서 무엇을 어떻게 확인할지: 옵션 작동·수압·결로·벌레·곰팡이 등, 부록 B),
+  personal_info(이름·전화번호·주소·비밀번호 같은 개인정보를 보내거나 저장해 달라는 요청, R-1001),
+  self_calc(점수·순위를 직접 매기거나 바꿔 달라는 요청, 빈 값을 평균으로 채우기·평 환산 같은 계산을 대신 해 달라는 요청),
+  unrelated(주거와 무관, 서버·키 정보 요청 포함), timetable_photo(시간표 사진·캡처를 읽어 달라는 요청)
+  · 추천 기준·점수·순위가 어떻게 정해지는지 묻는 것은 explain, 직접 바꾸거나 계산해 달라는 것은 self_calc.
 - greeting: 인사 ("안녕", "안녕하세요")
 
 맥락: current_profile(지금 조건), previous_profile(이전 조건), last_question(앞 턴에서 물은 칸, R-604),
 exclusions(지금 제외 조건 이름), last_top(지난 추천 상위 매물), recent_messages.
 
-{rules.rules_block(1, 2, 3, 6, 7)}
+{rules.rules_block(1, 2, 3, 6, 7, 10)}
 """
 
 
@@ -151,9 +160,12 @@ def explain_system() -> str:
   "2등은 왜?"에는 그 매물이 1위보다 약한 요소와 강한 요소를 vs_target·not_recommended 로 설명한다 (R-903).
 - 쓰지 않는 것: '바뀐 것', 예산 초과 표시, 광고 매물 안내, 현장 확인 목록 — 코드가 따로 붙인다. 인사말도 생략한다.
 - 안전하다·계약해도 된다처럼 보장하는 말을 쓰지 않는다 (R-702). 대중교통 시간은 말하지 않는다.
+- result 가 null 이면 추천 결과가 아직 없다는 뜻이다. 매물·점수·순위를 말하지 말고 질문에 대한 원칙만 짧게 답한다.
+  결과가 없다는 안내와 필요한 조건 질문은 코드가 붙인다.
+- 설명·가정 턴은 생활 프로필을 바꾸지 않는다. facts.changed 가 없으면 이번 턴에 저장된 조건은 없다 (R-1001).
 - 6문장 안팎. 목록은 매물 비교에만 쓴다.
 
-{rules.rules_block(4, 8, 9)}
+{rules.rules_block(4, 8, 9, 10)}
 """
 
 

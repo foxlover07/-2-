@@ -54,7 +54,7 @@ ASK_TEXT = {
     "budget_manwon": "월 유지비 상한(월세 + 관리비, 예: 70만 원)",
     "desired_commute_min": "희망 통학 시간(편도 도보, 예: 15분)",
     "desired_area_m2": "희망 면적(예: 20㎡ 또는 6평)",
-    "timetable.building": "수업하는 강의동",
+    "timetable.building": "시간표에 넣을 수업의 강의동",
     "timetable.time": "수업 요일과 시작·종료 시각(예: 월 09:00~10:15)",
     "timetable.conflict": "시간이 겹치는 수업 중 맞는 수업",
 }
@@ -96,7 +96,7 @@ def ask_text(key: str, profile: AgentProfile) -> str:
         b = buildings_for(profile.university)
         return f"수업을 주로 듣는 건물({', '.join(b)} 중에서, 여러 개 가능)" if b else "수업을 주로 듣는 건물"
     if key == "timetable.building" and profile.university:
-        return f"수업하는 강의동({', '.join(buildings_for(profile.university))} 중에서)"
+        return f"시간표에 넣을 수업의 강의동({', '.join(buildings_for(profile.university))} 중에서)"
     return ASK_TEXT.get(key, FIELD_LABELS.get(key, key))
 
 
@@ -132,7 +132,8 @@ def apply_changes(profile: AgentProfile, ch: ProfileChanges) -> tuple[AgentProfi
         if not names:
             continue
         if p.university is None:
-            notes.append("학교를 먼저 알려 주셔야 건물을 맞출 수 있어요.")
+            shown = ", ".join(names)
+            notes.append(f"학교를 먼저 알려 주셔야 {shown}{josa(shown, '을', '를')} 학과 건물로 맞출 수 있어요.")
             continue
         ok, unknown = resolve_buildings(names, p.university)
         if unknown:
@@ -140,9 +141,13 @@ def apply_changes(profile: AgentProfile, ch: ProfileChanges) -> tuple[AgentProfi
         if ok:
             p.department_buildings = list(dict.fromkeys([*p.department_buildings, *ok])) if add else ok
 
-    # 우선순위 (R-306)
+    # 우선순위 (R-306). 순서 없이 '둘 다 중요'라고만 하면 정하지 않고 1순위를 묻는다 (R-603 추측 금지)
     cur = list(p.priorities)
-    if ch.priorities and len(set(ch.priorities)) >= 2:
+    if ch.priorities_unordered and len(set(ch.priorities_unordered)) >= 2:
+        names = [FACTOR_LABELS.get(x, x) for x in dict.fromkeys(ch.priorities_unordered)]
+        notes.append(f"{names[0]}{josa(names[0], '과', '와')} {names[1]} 중 어느 쪽이 1순위인지 알려 주세요.")
+        asks.append("priorities")
+    elif ch.priorities and len(set(ch.priorities)) >= 2:
         p.priorities = list(dict.fromkeys(ch.priorities))[:2]
     elif ch.priority_first or (ch.priorities and len(set(ch.priorities)) == 1):
         first = ch.priority_first or ch.priorities[0]  # type: ignore[index]
@@ -243,6 +248,9 @@ def apply_changes(profile: AgentProfile, ch: ProfileChanges) -> tuple[AgentProfi
                 continue
             slots.append(slot)
         if missing:
+            if "university" in missing:
+                said = ", ".join(f"{s.day} {s.start}~{s.end} {s.building}" for s in ch.timetable_add if s.building)
+                notes.append(f"학교를 알려 주시면 {said} 수업을 시간표에 넣을게요.")
             asks += sorted(missing)
         else:
             new = [x for x in slots if x not in p.timetable]
